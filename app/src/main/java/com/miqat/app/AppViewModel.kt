@@ -14,6 +14,8 @@ import com.miqat.app.data.MosqueRepository
 import com.miqat.app.events.EventsDb
 import com.miqat.app.events.UserEvent
 import com.miqat.app.hijri.CalendarMethod
+import com.miqat.app.news.Announcement
+import com.miqat.app.news.NewsRepository
 import com.miqat.app.timetable.AreaRepository
 import com.miqat.app.timetable.CalculatedTimes
 import com.miqat.app.timetable.MawaqitSource
@@ -51,7 +53,13 @@ sealed interface TtState {
     data class Loaded(val bundle: TimetableBundle) : TtState
 }
 
-data class NearbyOfficialUi(val name: String, val distanceM: Double, val timetable: Timetable)
+data class NearbyOfficialUi(
+    val name: String,
+    val distanceM: Double,
+    val timetable: Timetable,
+    val lat: Double = 0.0,
+    val lon: Double = 0.0
+)
 
 /** Prayer times for the area around the phone: official mosque timetables nearby + calculated times. */
 data class AreaState(
@@ -67,6 +75,15 @@ data class PricesState(
     val prices: MarketPrices? = null,
     val loading: Boolean = false,
     val stale: Boolean = false
+)
+
+data class NewsState(
+    val items: List<Announcement> = emptyList(),
+    val feedUpdated: String? = null,
+    val fetchedAt: Long = 0L,
+    val loading: Boolean = false,
+    val stale: Boolean = false,
+    val failed: Boolean = false
 )
 
 data class UiState(
@@ -90,6 +107,10 @@ data class UiState(
     val nisabGrams: String = "85",
     val ratePercent: String = "2.5",
     val zakatCurrency: String = "GBP",
+    val dismissed: Set<String> = emptySet(),
+    val dismissedFor: String = "",
+    val news: NewsState = NewsState(),
+    val seenNews: Set<String> = emptySet(),
     val calendarMethod: CalendarMethod = CalendarMethod.UMM_AL_QURA,
     val dayAdjustment: Int = 0
 )
@@ -110,6 +131,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val areaRepo = AreaRepository(db.cache(), mawaqit)
     private val priceRepo = PriceRepository(db.cache(), http)
     private var pricesJob: Job? = null
+    private val newsRepo = NewsRepository(db.cache(), http)
+    private var newsJob: Job? = null
 
     private val eventsDb = EventsDb.build(app)
     private val zakatDb = ZakatDb.build(app)
@@ -133,6 +156,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             nisabGrams = prefs.nisabGrams,
             ratePercent = prefs.zakatRatePercent,
             zakatCurrency = prefs.zakatCurrency,
+            dismissed = prefs.dismissedKeys(),
+            dismissedFor = prefs.dismissedDate,
+            seenNews = prefs.newsSeen(),
             countryCode = prefs.countryCode
         )
     )
@@ -155,6 +181,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             for (p in profileSaves) zakatDb.dao().saveProfile(p)
         }
         refreshPrices()
+        refreshNews()
         prefs.loadLocation()?.let { s ->
             val p = LatLon(s.lat, s.lon)
             countryPoint = p
@@ -202,10 +229,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         resolvePlace()
     }
 
+    /** Mosques for the map: OpenStreetMap mosques plus any mosque found through published timetables nearby. */
     private fun recomputeDistances() {
         val s = _state.value
         val p = s.point ?: return
-        val list = rawMosques
+        val extra = s.area.official.filter { it.lat != 0.0 || it.lon != 0.0 }
+            .map { Mosque("timetable/${it.name}", it.name, it.lat, it.lon, null) }
+        val list = MosqueRepository.dedupe(rawMosques + extra)
             .map { it.copy(distanceM = Geo.distanceMeters(p.lat, p.lon, it.lat, it.lon)) }
             .filter { it.distanceM <= s.radiusKm * 1000 }
             .sortedBy { it.distanceM }
@@ -227,12 +257,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(area = it.area.copy(official = emptyList(), officialLoading = true, officialNote = null, officialStale = false)) }
             val r = areaRepo.officialNearby(p.lat, p.lon)
             val ui = r.mosques
-                .map { NearbyOfficialUi(it.name, Geo.distanceMeters(p.lat, p.lon, it.lat, it.lon), it.timetable) }
+                .map { NearbyOfficialUi(it.name, Geo.distanceMeters(p.lat, p.lon, it.lat, it.lon), it.timetable, it.lat, it.lon) }
                 .filter { it.distanceM <= 15000 }
                 .sortedBy { it.distanceM }
             _state.update {
                 it.copy(area = it.area.copy(official = ui, officialLoading = false, officialStale = r.stale, officialNote = r.note))
             }
+            recomputeDistances()
         }
     }
 
@@ -353,6 +384,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setZakatCurrency(code: String) {
         prefs.zakatCurrency = code
         _state.update { it.copy(zakatCurrency = code) }
+    }
+
+    /** Fetches official announcements (cached; safe to call often). */
+    fun refreshNews(force: Boolean = false) {
+        if (newsJob?.isActive == true) return
+        newsJob = viewModelScope.launch {
+            _state.update { it.copy(news = it.news.copy(loading = true)) }
+            val r = newsRepo.load(force)
+            _state.update {
+                it.copy(
+                    news = if (r != null) NewsState(r.items, r.feedUpdated, r.fetchedAt, false, r.stale, false)
+                    else it.news.copy(loading = false, failed = true)
+                )
+            }
+        }
+    }
+
+    fun markNewsSeen(ids: Collection<String>) {
+        val cur = _state.value.seenNews
+        val next = cur + ids
+        if (next.size == cur.size) return
+        prefs.saveNewsSeen(next)
+        _state.update { it.copy(seenNews = next) }
+    }
+
+    /** Closes a notice for today only. Notices are built from today's events, so they never carry over to tomorrow. */
+    fun dismissBanner(key: String) {
+        val today = LocalDate.now().toString()
+        val cur = _state.value
+        val next = (if (cur.dismissedFor == today) cur.dismissed else emptySet()) + key
+        prefs.saveDismissed(today, next)
+        _state.update { it.copy(dismissed = next, dismissedFor = today) }
     }
 
     fun setMethodPref(pref: MethodPref) {

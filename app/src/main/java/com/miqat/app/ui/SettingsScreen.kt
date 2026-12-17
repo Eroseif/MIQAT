@@ -9,7 +9,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
@@ -204,6 +208,29 @@ fun SettingsScreen(state: UiState, vm: AppViewModel) {
                 Text("The Islamic day begins at sunset (Maghrib); the date shown changes at midnight.", color = LightGrey, fontSize = 12.sp)
                 Spacer(Modifier.height(4.dp))
                 Text("Hijri dates are computed on the phone, so the calendar works offline.", color = LightGrey, fontSize = 12.sp)
+            }
+        }
+
+        item {
+            var open by remember { mutableStateOf(false) }
+            MiqatCard(onClick = { open = !open }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Credits", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Icon(
+                        if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = if (open) "Hide credits" else "Show credits", tint = White
+                    )
+                }
+                if (open) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("MIQAT was developed by Sif-eddine Bouziane.", fontSize = 14.sp)
+                    Text("A simple Islamic companion: calendar, prayer times, Qibla and zakat.", color = LightGrey, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Map data © OpenStreetMap contributors · Timetables: Mawaqit · Gold prices: gold-api.com · Exchange rates: ExchangeRate-API",
+                        color = LightGrey, fontSize = 10.sp
+                    )
+                }
             }
         }
     }

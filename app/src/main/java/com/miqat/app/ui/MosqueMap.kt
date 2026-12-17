@@ -81,13 +81,26 @@ fun MosqueMap(point: LatLon, mosques: List<Mosque>, onSelect: (String) -> Unit, 
                     setOnMarkerClickListener { mk, _ -> mk.showInfoWindow(); true }
                 })
             }
-            if (m.tag != point) {
+            // Centre on you and zoom so the nearest mosque is in view (re-done when you move or the list first fills).
+            val nearest = mosques.firstOrNull()?.distanceM
+            val viewKey = Pair(point, nearest != null)
+            if (m.tag != viewKey) {
                 m.controller.setCenter(GeoPoint(point.lat, point.lon))
-                m.tag = point
+                m.controller.setZoom(zoomFor(nearest))
+                m.tag = viewKey
             }
             m.invalidate()
         }
     )
+}
+
+private fun zoomFor(nearestM: Double?): Double = when {
+    nearestM == null -> 14.0
+    nearestM < 600 -> 16.0
+    nearestM < 1500 -> 15.0
+    nearestM < 3500 -> 14.0
+    nearestM < 8000 -> 13.0
+    else -> 12.0
 }
 
 // Solid white dot = mosque. Black dot with white ring = you.

@@ -66,4 +66,20 @@ class Prefs(context: Context) {
     var zakatNotifiedDue: Long
         get() = sp.getLong("zakat_notified", Long.MIN_VALUE)
         set(v) = sp.edit().putLong("zakat_notified", v).apply()
+
+    // Today's notices the user has closed. Only valid for the date stored with them.
+    val dismissedDate: String get() = sp.getString("dismiss_date", "") ?: ""
+
+    fun dismissedKeys(): Set<String> = HashSet(sp.getStringSet("dismiss_keys", emptySet()) ?: emptySet())
+
+    fun saveDismissed(date: String, keys: Set<String>) {
+        sp.edit().putString("dismiss_date", date).putStringSet("dismiss_keys", HashSet(keys)).apply()
+    }
+
+    /** Ids of announcements the user has already seen (so their notice and unread badge go away). */
+    fun newsSeen(): Set<String> = HashSet(sp.getStringSet("news_seen", emptySet()) ?: emptySet())
+
+    fun saveNewsSeen(ids: Set<String>) {
+        sp.edit().putStringSet("news_seen", HashSet(ids.toList().takeLast(300))).apply()
+    }
 }

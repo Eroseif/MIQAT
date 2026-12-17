@@ -104,5 +104,6 @@ class MainActivity : ComponentActivity() {
         vm.setPermission(hasLocationPermission())
         vm.refreshIfNewDay()
         vm.refreshPrices()
+        vm.refreshNews()
     }
 }
